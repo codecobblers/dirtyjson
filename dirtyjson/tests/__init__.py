@@ -18,6 +18,7 @@ def all_tests_suite():
     suite = unittest.TestLoader().loadTestsFromNames([
         'dirtyjson.tests.test_decimal',
         'dirtyjson.tests.test_decode',
+        'dirtyjson.tests.test_equations',
         'dirtyjson.tests.test_errors',
         'dirtyjson.tests.test_fail',
         'dirtyjson.tests.test_float',

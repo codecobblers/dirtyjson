@@ -1,10 +1,12 @@
 """Implementation of JSONDecoder
 """
 from __future__ import absolute_import
+import ast
+import operator
 import re
 import sys
 import struct
-from .compat import fromhex, u, text_type, binary_type, PY2, unichr, ascii
+from .compat import fromhex, u, text_type, binary_type, PY2, unichr, ascii, integer_types
 from dirtyjson.attributed_containers import AttributedDict, AttributedList
 from .error import Error
 
@@ -43,6 +45,69 @@ BACKSLASH = {
     'b': u('\b'), 'f': u('\f'), 'n': u('\n'), 'r': u('\r'), 't': u('\t'),
 }
 DEFAULT_ENCODING = "utf-8"
+
+_BINARY_OPERATORS = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+    # Python 2 has operator.div: classic division, as eval() gave here.
+    ast.Div: getattr(operator, 'div', operator.truediv), ast.FloorDiv: operator.floordiv,
+    ast.BitOr: operator.or_, ast.BitAnd: operator.and_, ast.Pow: operator.pow,
+}
+_UNARY_OPERATORS = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+_NUMBER_TYPES = integer_types + (float,)
+# Largest integer (in bits) a ** or * in an equation may produce.
+MAX_INT_BITS = 4096
+# Longest equation (in characters) that is evaluated. ast.parse can overflow the C stack
+# on a very long chain such as 1+1+...+1 (on Windows, Python 3.7 and 3.10 crashed between
+# 60,000 and 80,000 characters).
+MAX_EQUATION_LENGTH = 4096
+
+if sys.version_info >= (3, 8):
+    def _number_value(node):
+        return node.value if isinstance(node, ast.Constant) else None
+else:
+    def _number_value(node):
+        return node.n if isinstance(node, ast.Num) else None
+
+
+def _evaluate_equation(text):
+    """Evaluate a simple arithmetic equation without eval(): numbers, + - * / //
+    | & ** and parentheses only, with ** and * limited to MAX_INT_BITS-bit results and
+    the text to MAX_EQUATION_LENGTH characters. Raises ValueError for anything else."""
+    if len(text) > MAX_EQUATION_LENGTH:
+        raise ValueError('equation too long')
+    # Evaluate the tree with an explicit stack rather than recursion, so a long chain
+    # such as 1+1+...+1 does not hit Python's recursion limit.
+    todo = [(ast.parse(text, mode='eval').body, False)]
+    values = []
+    while todo:
+        node, operands_done = todo.pop()
+        value = _number_value(node)
+        if type(value) in _NUMBER_TYPES:
+            values.append(value)
+        elif isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPERATORS:
+            if operands_done:
+                values.append(_UNARY_OPERATORS[type(node.op)](values.pop()))
+            else:
+                todo.extend([(node, True), (node.operand, False)])
+        elif isinstance(node, ast.BinOp) and type(node.op) in _BINARY_OPERATORS:
+            if not operands_done:
+                todo.extend([(node, True), (node.right, False), (node.left, False)])
+                continue
+            right = values.pop()
+            left = values.pop()
+            if isinstance(left, integer_types) and isinstance(right, integer_types):
+                # Only ** and * can build a huge integer from short input. A negative
+                # exponent gives a float, which is cheap.
+                if isinstance(node.op, ast.Pow) and right > 0 and abs(left) > 1 and \
+                        right * abs(left).bit_length() > MAX_INT_BITS:
+                    raise ValueError('result too large')
+                if isinstance(node.op, ast.Mult) and \
+                        abs(left).bit_length() + abs(right).bit_length() > MAX_INT_BITS:
+                    raise ValueError('result too large')
+            values.append(_BINARY_OPERATORS[type(node.op)](left, right))
+        else:
+            raise ValueError('unsupported expression')
+    return values[0]
 
 
 class Position(object):
@@ -199,8 +264,10 @@ class DirtyJSONLoader(object):
         m = EQUATION_RE.match(self.content, self.pos)
         if m:
             try:
-                res = eval(m.string[m.pos:m.end()])
-            except (SyntaxError, NameError):
+                res = _evaluate_equation(m.string[m.pos:m.end()])
+            # RuntimeError covers RecursionError (Python 3.5+) and Python 2's
+            # recursion limit error.
+            except (SyntaxError, ValueError, ArithmeticError, TypeError, RuntimeError, MemoryError):
                 raise Error('Cannot evaluate expression', self.content, self.pos)
             self.pos = m.end()
             return res
