@@ -135,3 +135,39 @@ console.log(b);
 """
         rval = dirtyjson.loads(s)
         self.assertEqual(rval, {'test': 1, 'aack': 0x80, 'bar': [1, 2, 3]})
+
+    def test_comments_without_whitespace(self):
+        for text, expected in [
+            ('[/* a */1]', [1]),
+            ('[1/* a */]', [1]),
+            ('[1/* a */,/* b */2]', [1, 2]),
+            ('[-1.5e3/* a */, 017/* b */, 0x1F/* c */]', [-1500.0, 15, 31]),
+            ('[1+2/* a */, (3)/* b */]', [3, 3]),
+            ('[1,// a\n2]', [1, 2]),
+            ('[// a\n]', []),
+            ('["x"/* a */, \'y\'// b\n]', ['x', 'y']),
+            ('[true/* a */, null// b\n]', [True, None]),
+            ('[[]/* a */, {}// b\n]', [[], {}]),
+            ('[1, /*/ 2, /*/ 3]', [1, 3]),
+            ('{/* a */b/* c */:/* d */1/* e */,/* f */}', {'b': 1}),
+            ('{// a\n"b"// c\n:// d\ntrue// e\n,// f\n}', {'b': True}),
+        ]:
+            self.assertEqual(dirtyjson.loads(text), expected, text)
+
+    def test_positions_after_comments_without_whitespace(self):
+        rval = dirtyjson.loads('{/* a\n */b/* c */:// d\n1,/* e */f: [/* g */2]}')
+        key_and_value = rval.attributes('b')
+        self.assertEqual((key_and_value.key.line, key_and_value.key.column), (2, 4))
+        self.assertEqual((key_and_value.value.line, key_and_value.value.column), (3, 1))
+        key_and_value = rval.attributes('f')
+        self.assertEqual((key_and_value.key.line, key_and_value.key.column), (3, 10))
+        position = rval['f'].attributes(0)
+        self.assertEqual((position.line, position.column), (3, 21))
+
+    def test_division_is_not_a_comment(self):
+        self.assertEqual(dirtyjson.loads('[7//2, 8/2]'), [3, 4])
+
+    def test_unterminated_comments(self):
+        for text in ['/* a', '// a', '[/* a', '[1/* a', '[1 /* a', '[1 /*/]', '[1, // a', '["x"// a',
+                     '{/* a', '{b/* c', '{b: 1/* c']:
+            self.assertRaises(dirtyjson.Error, dirtyjson.loads, text)
