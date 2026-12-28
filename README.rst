@@ -170,6 +170,27 @@ loads(s[, encoding[, parse_float[, parse_int[, parse_constant[, search_for_first
 
    The other arguments have the same meaning as in `load`.
 
+loads_with_end(s[, encoding[, parse_float[, parse_int[, parse_constant[, search_for_first_object[, start_index]]]]]])
+
+   Accepts the same arguments as `loads` and returns ``(value, end)``.
+   The absolute index *end* points just past the decoded value, before any
+   trailing whitespace or comments. It uses the same units as *start_index*.
+   On Python 3, byte input is decoded before counting characters.
+
+   Pass *end* back as *start_index* to read another value while preserving
+   line and column numbers in the original text::
+
+      >>> text = "var first = {count: 2}; var second = [3, 4];"
+      >>> first, end = dirtyjson.loads_with_end(text, search_for_first_object=True)
+      >>> first['count']
+      2
+      >>> second, end = dirtyjson.loads_with_end(text, start_index=end,
+      ...                                       search_for_first_object=True)
+      >>> second == [3, 4]
+      True
+      >>> text[end:]
+      ';'
+
 Exceptions
 ----------
 
