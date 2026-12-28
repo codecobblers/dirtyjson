@@ -27,7 +27,7 @@ Decoding JSON::
     True
 
 """
-__all__ = ['load', 'loads', 'Error']
+__all__ = ['load', 'loads', 'loads_with_end', 'Error']
 
 __author__ = 'Scott Maxwell <scott@codecobblers.com>'
 
@@ -90,5 +90,17 @@ def loads(s, encoding=None, parse_float=None, parse_int=None,
     can be used to raise an exception if invalid JSON numbers are
     encountered.
     """
+    return loads_with_end(s, encoding, parse_float, parse_int, parse_constant,
+                          search_for_first_object, start_index)[0]
+
+
+def loads_with_end(s, encoding=None, parse_float=None, parse_int=None,
+                   parse_constant=None, search_for_first_object=False, start_index=0):
+    """Like loads(), but return (value, end) after decoding one value.
+
+    The absolute index immediately after the value can be passed as
+    start_index to resume parsing the same input.
+    """
     d = DirtyJSONLoader(s, encoding, parse_float, parse_int, parse_constant)
-    return d.decode(search_for_first_object, start_index)
+    value = d.decode(search_for_first_object, start_index)
+    return value, d.pos

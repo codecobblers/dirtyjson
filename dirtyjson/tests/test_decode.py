@@ -88,6 +88,34 @@ console.log(b);
         rval = dirtyjson.loads(s, search_for_first_object=True)
         self.assertEqual(rval, {'test': 1, 'aack': 0x80, 'bar': [1, 2, 3]})
 
+    def test_loads_with_end_between_objects(self):
+        s = "first = {key: ['}', 1,]} \nsecond = [2, 3];"
+        first, end = dirtyjson.loads_with_end(s, search_for_first_object=True)
+        self.assertEqual(first, {'key': ['}', 1]})
+        self.assertEqual(s[end:], " \nsecond = [2, 3];")
+
+        second, end = dirtyjson.loads_with_end(
+            s, start_index=end, search_for_first_object=True)
+        self.assertEqual(second, [2, 3])
+        self.assertEqual(second.attributes(0).line, 2)
+        self.assertEqual(second.attributes(0).column, 11)
+        self.assertEqual(s[end:], ';')
+
+    def test_loads_with_end_unicode(self):
+        s = u'"caf\xe9"[]'
+        for source in (s, s.encode('utf-8')):
+            value, end = dirtyjson.loads_with_end(source)
+            self.assertEqual(value, u'caf\xe9')
+            self.assertEqual(dirtyjson.loads(source, start_index=end), [])
+
+    def test_loads_with_end_scalar(self):
+        s = ' /* comment */ 1.25 /* trailing */'
+        value, end = dirtyjson.loads_with_end(s, parse_float=decimal.Decimal)
+        self.assertIs(type(value), decimal.Decimal)
+        self.assertEqual(value, decimal.Decimal('1.25'))
+        self.assertEqual(s[end:], ' /* trailing */')
+        self.assertRaises(dirtyjson.Error, dirtyjson.loads_with_end, '[1,')
+
     def test_ignore_single_line_comments(self):
         s = """
 // here are some comments
